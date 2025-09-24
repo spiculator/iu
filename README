@@ -1,0 +1,19 @@
+iu (inode usage, like du for disk usage) -- find dirs with most inodes inside
+
+Usage:
+	iu [<options>...] <dir> [<dir>]...
+
+Options:
+	-a		print inode usage for every subdir
+	-e <dir>	exclude <dir>	
+	-h		print numbers in human readable format
+	-x		do not cross mount points
+	-S		do not skip inodes found in previous dirs
+
+Example usage to find directories with most inodes in / partition:
+	iu -hax / |sort -hr |head -30
+
+Differences with du --inodes:
+	du cannot exclude subdirectories
+	du does not process same files in different bind mounts correctly
+	du is much faster

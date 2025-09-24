@@ -1,0 +1,111 @@
+#!/usr/bin/perl -w
+use strict;
+use Fcntl qw/:mode/;
+use Getopt::Long;
+use Number::Bytes::Human qw(format_bytes);
+
+sub HELP_MESSAGE {
+	warn @_ if @_;
+	die <<HELP
+iu (inode usage, like du for disk usage) -- find dirs with most inodes inside
+
+Usage:
+	iu [<options>...] <dir> [<dir>]...
+
+Options:
+	-a		print inode usage for every subdir
+	-e <dir>	exclude <dir>	
+	-h		print numbers in human readable format
+	-x		do not cross mount points
+	-S		do not skip inodes found in previous dirs
+
+Example usage to find directories with most inodes in / partition:
+	iu -hax / |sort -hr |head -30
+
+Differences with du --inodes:
+	du cannot exclude subdirectories
+	du does not process same files in different bind mounts correctly
+	du is much faster
+HELP
+}
+
+my ($opt_a, $opt_h, $opt_x, $opt_S);
+my %exclude;
+my %skip;
+my $onlydev;
+
+sub clean { # remove both doubles in current ARGV entry and items found in previous ARGV entry
+	my %h;
+	foreach( @_ ) {
+		$h{$_} = 1 if $opt_S or not $skip{$_};
+	}
+	return keys %h;
+}
+
+sub formatnum($) {
+	my $num = shift;
+	if( $opt_h ) {
+		$num = format_bytes $num;
+		$num =~ s/\..*$//;
+	} else {
+		$num = sprintf "%d", $num;
+	}
+	return $num;
+}
+
+sub iu($);
+sub iu($) {
+	my $dir = shift;
+	$dir =~ s|^(.+?)(/+)$|$1|g; # remove slashes in the end but keep lonely "/"
+	return if $exclude{$dir};
+	my @out;
+	opendir my $dh, $dir or die "cannot opendir $dir: $!";
+	while( readdir $dh ) {
+		next if /^\.\.?$/;
+		my $file = "/" eq $dir ? "/$_" : "$dir/$_";
+		my @s = lstat $file;
+		die "cannot lstat $file: $!" unless 13 == @s;
+		my ( $dev, $ino, $mode ) = @s;
+		my $id = "$dev:$ino";
+		push @out, $id;
+		if( S_ISDIR($mode) and (not $opt_x or $dev == $onlydev) ) {
+			push @out, iu($file);
+		}
+	}
+	closedir $dh or die "cannot closedir $dir: $!";
+	@out = clean @out;
+	printf "%s\t%s\n", formatnum(scalar @out), $dir if $opt_a;
+	return @out;
+}
+
+my @opt_e;
+Getopt::Long::Configure ("bundling");
+GetOptions(
+	"a" => \$opt_a,
+	"e=s@" => \@opt_e,
+	"h" => \$opt_h,
+	"x" => \$opt_x,
+	"S" => \$opt_S,
+) or HELP_MESSAGE();
+HELP_MESSAGE() unless @ARGV;
+
+if( @opt_e ) {
+	foreach( @opt_e ) {
+		s|^(.+?)(/+)$|$1|g; # remove slashes in the end but keep lonely "/"
+		$exclude{$_} = 1;
+	}
+}
+
+foreach my $dir ( @ARGV ) {
+	$dir =~ s|^(.+?)(/+)$|$1|g; # remove slashes in the end but keep lonely "/"
+	if( $opt_x ) {
+		my @s = stat $dir; # stat, not lstat here
+		die "cannot stat $dir: $!" unless 13 == @s;
+		$onlydev = shift @s;
+	}
+	my @found = iu $dir;
+	printf "%s\t%s\n", formatnum(scalar @found), $dir unless $opt_a;
+	unless( $opt_S ) {
+		$skip{$_} = 1 foreach @found;
+	}
+}
